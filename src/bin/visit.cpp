@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <visit-config.h>
 #include <windows.h>
 #include <Winbase.h>
 #include <errno.h>
@@ -15,17 +16,11 @@
 #include <shlobj.h>
 #include <shlwapi.h>
 
-#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <sstream>
 #include <string>
 #include <vector>
-
-// VisIt headers
-#include <visit-config.h>
-
-namespace fs = std::filesystem;
 
 using std::vector;
 using std::string;
@@ -41,6 +36,23 @@ typedef vector<string> stringVector;
 #define DEBUG_MigrateConfigFiles
 #define DEBUG_VisItPath
 */
+
+
+/*
+ * Macros
+ */
+#define ARG(A) (strcmp((A), argv[i]) == 0)
+
+#define ENDSWITH(A) EndsWith(argv[i], A)
+
+#define BEGINSWITHQUOTE(A) (A[0] == '\'' || A[0] == '\"')
+
+#define ENDSWITHQUOTE(A) (A[strlen(A)-1] == '\'' || A[strlen(A)-1] == '\"')
+
+#define HASSPACE(A) (strstr(A, " ") != NULL)
+#define HASANGLEBRACKET(A) (strstr(A, "<") != NULL || strstr(A, ">") != NULL)
+#define HASSPECIAL(A) (HASSPACE(A) || HASANGLEBRACKET(A))
+#define DQUOTEARG(A) (tmpArg = string("\"") + string(A) + string("\""))
 
 
 /*
@@ -140,9 +152,6 @@ bool RedirectConsoleIO();
 bool ReleaseConsole();
 void AdjustConsoleBuffer(int16_t minLength);
 bool CreateNewConsole(int16_t minLength);
-bool VerifyValidUserPath(std::string, bool, bool);
-
-static char *lastError = new char[512];
 
 static bool EndsWith(const char *s, const char *suffix)
 {
@@ -155,265 +164,6 @@ static bool EndsWith(const char *s, const char *suffix)
         retval = strcmp(start, suffix) == 0;
     }
     return retval;
-}
-
-struct LaunchOptions
-{
-    bool addMovieArguments = false;
-    bool addCinemaArguments = false;
-    bool addVISITARGS = true;
-    bool addPluginVars = false;
-    bool newConsole = false;
-    bool noloopback = false;
-    bool parallel = false;
-    bool envOnly = false;
-    bool noDialog = false;
-    bool debugLaunch = false;
-    bool apitrace = false;
-    bool addScriptArguments = false;
-    bool showHelp = false;
-    bool showVersion = false;
-
-    string nps = "2";
-    string component = "gui";
-    string scriptFile;
-    string error;
-    stringVector componentArgs;
-    stringVector engineArgs;
-    stringVector scriptArgs;
-};
-
-static bool
-TakeOptionValue(const stringVector &args, size_t &i, string &value,
-    string &error)
-{
-    if (i+1 >= args.size())
-    {
-        error = "Option " + args[i] + " requires an argument.";
-        return false;
-    }
-
-    value = args[++i];
-    return true;
-}
-
-static LaunchOptions
-ParseArguments(int argc, char *argv[])
-{
-    LaunchOptions options;
-    stringVector args;
-    args.reserve(argc > 1 ? argc-1 : 0);
-    for (int i = 1; i < argc; ++i)
-        args.push_back(argv[i]);
-
-    for (size_t i = 0; i < args.size(); ++i)
-    {
-        const string &arg = args[i];
-
-        if (arg == "-s")
-        {
-            options.addScriptArguments = true;
-            if (!TakeOptionValue(args, i, options.scriptFile, options.error))
-                return options;
-            options.scriptArgs.assign(args.begin()+i+1, args.end());
-            return options;
-        }
-        if (arg == "-movie" || arg == "-cinema")
-        {
-            options.component = "cli";
-            options.addMovieArguments = arg == "-movie";
-            options.addCinemaArguments = arg == "-cinema";
-            options.scriptArgs.assign(args.begin()+i+1, args.end());
-            return options;
-        }
-        if (arg == "-visit" ||
-            (!EndsWith(arg.c_str(), ".visit") &&
-             !EndsWith(arg.c_str(), ".visit\"") &&
-             (EndsWith(arg.c_str(), "visit") ||
-              EndsWith(arg.c_str(), "visit.exe") ||
-              EndsWith(arg.c_str(), "visit\"") ||
-              EndsWith(arg.c_str(), "visit.exe\""))))
-        {
-            continue;
-        }
-        if (arg == "-help")
-        {
-            options.showHelp = true;
-            return options;
-        }
-        if (arg == "-version")
-        {
-            options.showVersion = true;
-            return options;
-        }
-        if (arg == "-gui" || arg == "-cli")
-        {
-            options.component = arg.substr(1);
-            options.addVISITARGS = true;
-        }
-        else if (arg == "-viewer" || arg == "-mdserver" ||
-                 arg == "-engine" || arg == "-vcl")
-        {
-            options.component = arg.substr(1);
-            options.addVISITARGS = false;
-        }
-        else if (arg == "-mpeg2encode")
-        {
-            options.component = "mpeg2encode";
-            options.addVISITARGS = true;
-        }
-        else if (arg == "-transition")
-        {
-            options.component = "visit_transition";
-            options.addVISITARGS = true;
-        }
-        else if (arg == "-composite")
-        {
-            options.component = "visit_composite";
-            options.addVISITARGS = true;
-        }
-        else if (arg == "-mpeg_encode")
-        {
-            options.error = "The mpeg_encode component is not supported "
-                            "on Windows! Try -mpeg2encode.";
-            return options;
-        }
-        else if (arg == "-xmledit" || arg == "-silex")
-        {
-            options.component = arg.substr(1);
-            options.addVISITARGS = false;
-        }
-        else if (arg == "-v")
-        {
-            string ignored;
-            if (!TakeOptionValue(args, i, ignored, options.error))
-                return options;
-        }
-        else if (arg == "-newconsole")
-        {
-            options.newConsole = true;
-        }
-        else if (arg == "-noloopback")
-        {
-            options.noloopback = true;
-            options.componentArgs.push_back(arg);
-        }
-        else if (arg == "-par")
-        {
-            if (options.component == "engine")
-                options.parallel = true;
-            else if (options.component != "mdserver")
-                options.engineArgs.push_back(arg);
-        }
-        else if (arg == "-np")
-        {
-            string np;
-            if (!TakeOptionValue(args, i, np, options.error))
-                return options;
-            if (options.component == "engine")
-            {
-                options.parallel = true;
-                options.nps = np;
-            }
-            else if (options.component != "mdserver")
-            {
-                options.engineArgs.push_back(arg);
-                options.engineArgs.push_back(np);
-            }
-        }
-        else if (arg == "-host")
-        {
-            string host;
-            if (!TakeOptionValue(args, i, host, options.error))
-                return options;
-            options.componentArgs.push_back(arg);
-            options.componentArgs.push_back(host);
-        }
-        else if (arg == "-xml2cmake" || arg == "-xml2atts" ||
-                 arg == "-xml2java" || arg == "-xml2python" ||
-                 arg == "-xml2info" || arg == "-xml2plugin")
-        {
-            options.component = arg.substr(1);
-            options.addVISITARGS = false;
-            options.addPluginVars = true;
-        }
-        else if (arg == "-env")
-        {
-            options.envOnly = true;
-        }
-        else if (arg == "-nodialog")
-        {
-            options.noDialog = true;
-        }
-        else if (arg == "-debuglaunch")
-        {
-            options.debugLaunch = true;
-            options.componentArgs.push_back(arg);
-        }
-        else if (arg == "-dv")
-        {
-            continue;
-        }
-        else if (arg == "-apitrace")
-        {
-            string apitraceComponent;
-            if (!TakeOptionValue(args, i, apitraceComponent, options.error))
-                return options;
-            if (options.component == apitraceComponent)
-            {
-                options.apitrace = true;
-            }
-            else
-            {
-                options.componentArgs.push_back(arg);
-                options.componentArgs.push_back(apitraceComponent);
-            }
-        }
-        else
-        {
-            options.componentArgs.push_back(arg);
-        }
-    }
-
-    return options;
-}
-
-static void
-AppendCommandArgument(stringVector &command, const string &arg)
-{
-    if (!arg.empty() && arg.find_first_of(" \t\n\v\f\r<>\"") == string::npos)
-    {
-        command.push_back(arg);
-        return;
-    }
-
-    // Encode one logical argv value using the quoting rules understood by
-    // the Microsoft C runtime. Backslashes only need special handling when
-    // they precede a quote or the closing quote.
-    string quoted("\"");
-    size_t backslashes = 0;
-    for (size_t i = 0; i < arg.size(); ++i)
-    {
-        if (arg[i] == '\\')
-        {
-            ++backslashes;
-        }
-        else if (arg[i] == '\"')
-        {
-            quoted.append(backslashes * 2 + 1, '\\');
-            quoted.push_back('\"');
-            backslashes = 0;
-        }
-        else
-        {
-            quoted.append(backslashes, '\\');
-            backslashes = 0;
-            quoted.push_back(arg[i]);
-        }
-    }
-    quoted.append(backslashes * 2, '\\');
-    quoted.push_back('\"');
-    command.push_back(quoted);
 }
 
 /******************************************************************************
@@ -591,98 +341,326 @@ AppendCommandArgument(stringVector &command, const string &arg)
  *   passed via stderr without a dialog box popping up.
  *   Removed PrintEnvironment as it wasn't printing all environment strings.
  *
- *   Kathleen Biagas, Tue Mar 18, 2025
- *   Remove support for ultrawrapper.
- *
- *   Kathleen Biagas, Tue Nov 11, 2025
- *   Revamp error messages for attempts to find and set VISITUSERHOME folder.
- *
- *   Kathleen Biagas, Mon Nov 9, 2026
- *   Stop parsing VisIt arguments at -s, -movie, or -cinema, and pass all
- *   subsequent arguments to the script. Refactor parsing into LaunchOptions,
- *   consume option values safely, and defer quoting until command assembly.
- *
  *****************************************************************************/
 
 int
 VisItLauncherMain(int argc, char *argv[])
 {
-    LaunchOptions options = ParseArguments(argc, argv);
+    bool addMovieArguments = false;
+    bool addCinemaArguments = false;
+    bool addVISITARGS = true;
+    bool addPluginVars = false;
+    bool newConsole = false;
+    bool noloopback = false;
+    bool parallel = false;
+    bool hostset = 0;
+    bool envOnly = false;
+    bool noDialog = false;
+    bool debugLaunch = false;
+    bool apitrace = false;
 
-    if(options.showHelp)
+    string nps("2");
+    stringVector componentArgs;
+    stringVector engineArgs;
+    string component("gui");
+    string tmpArg;
+    string apitrace_component("");
+
+
+    //
+    // Parse the command line arguments.
+    //
+    for(int i = 0; i < argc; ++i)
     {
-        string usageFile(GetUsageTextDir());
-        usageFile.append("visitusage.txt");
-        std::ifstream inFile;
-        inFile.open(usageFile);
-        std::stringstream strStream;
-        strStream << inFile.rdbuf();
-        string usageText = strStream.str();
-        inFile.close();
-        // add the windows-specific text
-        usageText.append(windows_usage);
+        if(ARG("-visit"))
+        {
+           continue;
+        }
+        else if (!ENDSWITH(".visit") && !ENDSWITH(".visit\"") &&
+                (ENDSWITH("visit")   || ENDSWITH("visit.exe") ||
+                ENDSWITH("visit\"") || ENDSWITH("visit.exe\"")))
+        {
+            continue;
+        }
+        else if(ARG("-help"))
+        {
+            string usageFile(GetUsageTextDir());
+            usageFile += "visitusage.txt";
+            std::ifstream inFile;
+            inFile.open(usageFile);
+            std::stringstream strStream;
+            strStream << inFile.rdbuf();
+            string usageText = strStream.str();
+            inFile.close();
+            // add the windows-specific text
+            usageText += string(windows_usage);
 
 #ifdef VISIT_WINDOWS_APPLICATION
-        // Create a console and redirect i/o to it.
-        // A MessageBox is good only for small amounts of text.
-        if (CreateNewConsole(1024))
-        {
+            // Create a console and redirect i/o to it.
+            // A MessageBox is good only for small amounts of text.
+            if (CreateNewConsole(1024))
+            {
+                cerr << usageText.c_str() << endl;
+                //cerr << "NOTE: For a more complete list of options, use '-fullhelp'." << endl;
+                cerr << "Press any key to continue ... " << endl;
+                _getch();
+                ReleaseConsole();
+            }
+            else
+            {
+                // Use the truncated help text here with a pointer to the
+                // user doc's for more information:
+                string msg(usage);
+                msg += "Please see the user manual for a more complete list.\n";
+                msg += "https://visit-sphinx-github-user-manual.readthedocs.io/en/develop/gui_manual/StartupOptions/index.html";
+                MessageBox(NULL,
+                           (LPCSTR)msg.c_str(),
+                           (LPCSTR)"Usage",
+                           MB_ICONINFORMATION | MB_OK);
+            }
+#else
             cerr << usageText.c_str() << endl;
-            //cerr << "NOTE: For a more complete list of options, use '-fullhelp'." << endl;
-            cerr << "Press any key to continue ... " << endl;
-            _getch();
-            ReleaseConsole();
+            //    cerr << "NOTE: For a more complete list of options, use '-fullhelp'." << endl;
+#endif
+            return 0;
+        }
+        else if(ARG("-version"))
+        {
+#ifdef VISIT_WINDOWS_APPLICATION
+            MessageBox(NULL,
+                       (LPCSTR)VISIT_VERSION,
+                       (LPCSTR)"VisIt Version",
+                       MB_ICONINFORMATION | MB_OK);
+#else
+            cerr << VISIT_VERSION << endl;
+#endif
+            return 0;
+        }
+        else if(ARG("-gui"))
+        {
+            component = "gui";
+            addVISITARGS = true;
+        }
+        else if(ARG("-cli"))
+        {
+            component = "cli";
+            addVISITARGS = true;
+        }
+        else if(ARG("-viewer"))
+        {
+            component = "viewer";
+            addVISITARGS = false;
+        }
+        else if(ARG("-mdserver"))
+        {
+            component = "mdserver";
+            addVISITARGS = false;
+        }
+        else if(ARG("-engine"))
+        {
+            component = "engine";
+            addVISITARGS = false;
+        }
+        else if(ARG("-vcl"))
+        {
+            component = "vcl";
+            addVISITARGS = false;
+        }
+        else if(ARG("-movie"))
+        {
+            component = "cli";
+            addMovieArguments = true;
+        }
+        else if(ARG("-cinema"))
+        {
+            component = "cli";
+            addCinemaArguments = true;
+        }
+        else if(ARG("-mpeg2encode"))
+        {
+            component = "mpeg2encode";
+            addVISITARGS = true;
+        }
+        else if(ARG("-transition"))
+        {
+            component = "visit_transition";
+            addVISITARGS = true;
+        }
+        else if(ARG("-composite"))
+        {
+            component = "visit_composite";
+            addVISITARGS = true;
+        }
+        else if(ARG("-mpeg_encode"))
+        {
+            string msg("The mpeg_encode component is not supported "
+                            "on Windows! Try -mpeg2encode.\n");
+#ifdef VISIT_WINDOWS_APPLICATION
+            MessageBox(NULL,
+                       (LPCSTR)msg.c_str(),
+                       (LPCSTR)"",
+                       MB_ICONEXCLAMATION | MB_OK);
+#else
+            cerr << msg << endl;
+#endif
+            return -1;
+        }
+        else if(ARG("-xmledit"))
+        {
+            component = "xmledit";
+            addVISITARGS = false;
+        }
+        else if(ARG("-silex"))
+        {
+            component = "silex";
+            addVISITARGS = false;
+        }
+        else if(ARG("-v"))
+        {
+            /* Skip the next argument too. */
+            ++i;
+        }
+        else if(ARG("-newconsole"))
+        {
+            newConsole = true;
+        }
+        else if(ARG("-noloopback"))
+        {
+            noloopback = true;
+            componentArgs.push_back("-noloopback");
+        }
+        else if(ARG("-par"))
+        {
+            if(component == "engine")
+            {
+                parallel = true;
+            }
+            else if(component != "mdserver")
+            {
+                engineArgs.push_back("-par");
+            }
+        }
+        else if(ARG("-np"))
+        {
+            if (component == "engine")
+            {
+                parallel = true;
+                nps = string(argv[i+1]);
+            }
+            else if(component != "mdserver")
+            {
+                engineArgs.push_back("-np");
+                engineArgs.push_back(argv[i+1]);
+            }
+            // skip next argument.
+            ++i;
+        }
+        else if(ARG("-host"))
+        {
+            hostset = true;
+            componentArgs.push_back("-host");
+        }
+        else if(ARG("-xml2cmake"))
+        {
+            component = "xml2cmake";
+            addVISITARGS = false;
+            addPluginVars = true;
+        }
+        else if(ARG("-xml2atts"))
+        {
+            component = "xml2atts";
+            addVISITARGS = false;
+            addPluginVars = true;
+        }
+        else if(ARG("-xml2java"))
+        {
+            component = "xml2java";
+            addVISITARGS = false;
+            addPluginVars = true;
+        }
+        else if(ARG("-xml2python"))
+        {
+            component = "xml2python";
+            addVISITARGS = false;
+            addPluginVars = true;
+        }
+        else if(ARG("-xml2info"))
+        {
+            component = "xml2info";
+            addVISITARGS = false;
+            addPluginVars = true;
+        }
+        else if(ARG("-xml2plugin"))
+        {
+            component = "xml2plugin";
+            addVISITARGS = false;
+            addPluginVars = true;
+        }
+        else if(ARG("-env"))
+        {
+            envOnly = true;
+        }
+        else if(ARG("-nodialog"))
+        {
+            noDialog = true;
+        }
+        else if(ARG("-debuglaunch"))
+        {
+            debugLaunch = true;
+            componentArgs.push_back("-debuglaunch");
+        }
+        else if(ARG("-dv"))
+        {
+            continue;
+        }
+        else if(ARG("-apitrace"))
+        {
+            apitrace_component = string(argv[i+1]);
+            if (component == apitrace_component)
+            {
+                apitrace = true;
+            }
+            else
+            {
+                componentArgs.push_back("-apitrace");
+                componentArgs.push_back(apitrace_component);
+            }
+            ++i;
         }
         else
         {
-            // Use the truncated help text here with a pointer to the
-            // user doc's for more information:
-            string msg(usage);
-            msg.append("Please see the user manual for a more complete list.\n");
-            msg.append("https://visit-sphinx-github-user-manual.readthedocs.io/en/develop/gui_manual/StartupOptions/index.html");
-            MessageBox(NULL,
-                       (LPCSTR)msg.c_str(),
-                       (LPCSTR)"Usage",
-                       MB_ICONINFORMATION | MB_OK);
+            if (!BEGINSWITHQUOTE(argv[i]) && HASSPECIAL(argv[i]))
+            {
+                DQUOTEARG(argv[i]);
+                componentArgs.push_back(tmpArg);
+            }
+            else if (BEGINSWITHQUOTE(argv[i]) && !ENDSWITHQUOTE(argv[i]))
+            {
+                tmpArg = argv[i];
+                int nArgsSkip = 1;
+                for (int j = i+1; j < argc; j++)
+                {
+                    nArgsSkip++;
+                    tmpArg += " ";
+                    tmpArg += argv[j];
+                    if (ENDSWITHQUOTE(argv[j]))
+                        break;
+                }
+                componentArgs.push_back(tmpArg);
+                i += (nArgsSkip -1);
+            }
+            else
+            {
+                componentArgs.push_back(argv[i]);
+            }
         }
-#else
-        cerr << usageText.c_str() << endl;
-        //    cerr << "NOTE: For a more complete list of options, use '-fullhelp'." << endl;
-#endif
-        return 0;
     }
 
-    if(options.showVersion)
-    {
-#ifdef VISIT_WINDOWS_APPLICATION
-        MessageBox(NULL,
-                   (LPCSTR)VISIT_VERSION,
-                   (LPCSTR)"VisIt Version",
-                   MB_ICONINFORMATION | MB_OK);
-#else
-        cerr << VISIT_VERSION << endl;
-#endif
-        return 0;
-    }
-
-    if(!options.error.empty())
-    {
-#ifdef VISIT_WINDOWS_APPLICATION
-        MessageBox(NULL,
-                   (LPCSTR)options.error.c_str(),
-                   (LPCSTR)"",
-                   MB_ICONEXCLAMATION | MB_OK);
-#else
-        cerr << options.error << endl;
-#endif
-        return -1;
-    }
-
-    if(options.component == "engine")
-        options.component = options.parallel ? "engine_par" : "engine_ser";
+    if(component == "engine")
+        component = parallel ? "engine_par" : "engine_ser";
 
     string mpipath;
-    if (options.component == "engine_par")
+    if (component == "engine_par")
     {
         mpipath = WinGetEnv("VISIT_MPIEXEC");
         // first look for an EnvVar set by the installer
@@ -693,7 +671,7 @@ VisItLauncherMain(int argc, char *argv[])
             if (!mpipath.empty())
             {
                 // add the executable
-                mpipath.append("\\mpiexec.exe");
+                mpipath += "\\mpiexec.exe";
             }
         }
         if (mpipath.empty())
@@ -702,7 +680,7 @@ VisItLauncherMain(int argc, char *argv[])
             mpipath = WinGetEnv("MSMPI_INC");
             if (!mpipath.empty())
             {
-                mpipath.append("\\..\\Bin\\mpiexec.exe");
+                mpipath += "\\..\\Bin\\mpiexec.exe";
                 // found the include path, point to Bin
                 // however, this env var is also set by MSMPI 8.1 SDK,
                 // so actually should check that executable exists
@@ -719,7 +697,7 @@ VisItLauncherMain(int argc, char *argv[])
             if (!mpipath.empty())
             {
                 // found the base path, point to Bin
-                mpipath.append("\\Bin\\mpiexec.exe");
+                mpipath += "\\Bin\\mpiexec.exe";
                 // check that mpiexec exists
                 if (!PathFileExists(mpipath.c_str()))
                 {
@@ -738,25 +716,25 @@ VisItLauncherMain(int argc, char *argv[])
 #else
             cerr << msg << endl;
 #endif
-            options.parallel = false;
-            options.component = "engine_ser";
+            parallel = false;
+            component = "engine_ser";
         }
     }
 
-    if (options.parallel && !options.noloopback)
+    if (parallel && !noloopback)
     {
-        options.noloopback = true;
-        options.componentArgs.push_back("-noloopback");
+        noloopback = true;
+        componentArgs.push_back("-noloopback");
     }
 
     //
     // If we want a new console, allocate it now.
     //
-    if(options.newConsole || options.component == "engine_par")
+    if(newConsole || component == "engine_par")
     {
         FreeConsole();
         AllocConsole();
-        if(options.component == "engine_par")
+        if(component == "engine_par")
 #ifdef VISIT_WINDOWS_APPLICATION
             // Hide the parallel engine console window.
             ShowWindow(GetConsoleWindow(), SW_HIDE);
@@ -772,19 +750,19 @@ VisItLauncherMain(int argc, char *argv[])
     stringVector visitEnv;
     bool usingDev = false;
     bool needsMesaOverride = false;
-    string visitpath = GetVisItEnvironment(visitEnv, options.addPluginVars,
+    string visitpath = GetVisItEnvironment(visitEnv, addPluginVars,
                                            usingDev, needsMesaOverride);
     if (usingDev)
-        options.componentArgs.push_back("-dv");
+        componentArgs.push_back("-dv");
     if(!usingDev && needsMesaOverride &&  (
-        options.component == "engine_par" ||
-        options.component == "engine_ser" ||
-        options.component == "viewer"))
+        component == "engine_par" ||
+        component == "engine_ser" ||
+        component == "viewer"))
     {
         visitEnv.push_back("MESA_GL_VERSION_OVERRIDE=3.3");
     }
     SetVisItEnvironment(visitEnv);
-    if(options.debugLaunch || options.envOnly)
+    if(debugLaunch || envOnly)
     {
         // Show the path and the environment we've created.
         string envStr;
@@ -792,7 +770,7 @@ VisItLauncherMain(int argc, char *argv[])
             envStr = envStr + visitEnv[i] + "\n";
         string msgStr((visitpath + "\n\n") + envStr);
 #ifdef VISIT_WINDOWS_APPLICATION
-        if(options.envOnly && options.noDialog)
+        if(envOnly && noDialog)
         {
             // We want the environment string to be readable when
             // importing VisIt into python, so don't use the dialog
@@ -800,19 +778,19 @@ VisItLauncherMain(int argc, char *argv[])
         }
         else
         {
-            MessageBox(NULL, msgStr.c_str(), options.component.c_str(), MB_OK);
+            MessageBox(NULL, msgStr.c_str(), component.c_str(), MB_OK);
         }
 
-        if(options.envOnly)
+        if(envOnly)
         {
-            options.componentArgs.clear();
+            componentArgs.clear();
             return 0;
         }
 #else
         cerr << msgStr << endl;
-        if (options.envOnly)
+        if (envOnly)
         {
-            options.componentArgs.clear();
+            componentArgs.clear();
             return 0;
         }
 #endif
@@ -822,7 +800,7 @@ VisItLauncherMain(int argc, char *argv[])
     command.reserve(20);
     string quote("\"");
 
-    if (options.apitrace)
+    if (apitrace)
     {
         string apitrace_path = WinGetEnv("APITRACE_EXE");
         command.push_back(apitrace_path);
@@ -831,7 +809,7 @@ VisItLauncherMain(int argc, char *argv[])
         command.push_back("gl");
     }
 
-    if (options.component == "engine_par")
+    if (component == "engine_par")
     {
         // we've already determined the path to mpiexec, if it wasn't
         // found, we've switched to a serial engine.
@@ -839,39 +817,59 @@ VisItLauncherMain(int argc, char *argv[])
         command.push_back(mpipath);
         // mpi exec args,
         command.push_back("-n");
-        command.push_back(options.nps);
+        command.push_back(nps);
         // engine_par, Surrounded by quotes
         command.push_back(quote + string(visitpath) + string("\\") +
-                          string(options.component) + string(".exe") + quote);
+                          string(component) + string(".exe") + quote);
     }
     else
     {
-        string program(visitpath + string("\\") + options.component +
-                       string(".exe"));
+        string program(visitpath + string("\\") + component + string(".exe"));
         command.push_back(program);
     }
 
-    for(size_t i = 0; i < options.componentArgs.size(); ++i)
+    if(addMovieArguments)
     {
-        if((options.componentArgs[i] == "-host") && !options.noloopback)
-        {
-            // Replace the host arg with the loopback
-            options.componentArgs[i+1] = "127.0.0.1";
-        }
-
-        AppendCommandArgument(command, options.componentArgs[i]);
+        command.push_back("-s");
+        command.push_back(quote + visitpath + string("\\makemoviemain.py") + quote);
+        command.push_back("-nowin");
+    }
+    else if(addCinemaArguments)
+    {
+        command.push_back("-s");
+        command.push_back(quote + visitpath + string("\\visitcinemamain.py") + quote);
+        command.push_back("-nowin");
     }
 
-    if (!options.engineArgs.empty())
+    for(size_t i = 0; i < componentArgs.size(); ++i)
+    {
+        if((componentArgs[i] == "-host") && !noloopback)
+        {
+            // Replace the host arg with the loopback
+            componentArgs[i+1] = "127.0.0.1";
+        }
+
+        if (!BEGINSWITHQUOTE(componentArgs[i].c_str()) &&
+            HASSPECIAL(componentArgs[i].c_str()))
+        {
+            DQUOTEARG(componentArgs[i].c_str());
+            command.push_back(tmpArg);
+        }
+        else
+            command.push_back(componentArgs[i]);
+
+    }
+
+    if (!engineArgs.empty())
     {
         command.push_back("-launchengine");
         command.push_back("localhost");
         command.push_back("-engineargs");
         string eArgs;
-        for (size_t i = 0; i < options.engineArgs.size(); ++i)
+        for (size_t i = 0; i < engineArgs.size(); ++i)
         {
-            eArgs.append(options.engineArgs[i]);
-            if (i < options.engineArgs.size()-1)
+            eArgs.append(engineArgs[i]);
+            if (i < engineArgs.size()-1)
                 eArgs.append(";");
         }
         command.push_back(eArgs);
@@ -880,7 +878,7 @@ VisItLauncherMain(int argc, char *argv[])
     //
     // Create the command to execute and the string that we print.
     //
-    if(options.addVISITARGS)
+    if(addVISITARGS)
     {
         char *visitargs = 0;
         if(ReadKey("VISITARGS", &visitargs))
@@ -890,30 +888,6 @@ VisItLauncherMain(int argc, char *argv[])
         free(visitargs);
         visitargs = 0;
     }
-
-    if(options.addMovieArguments)
-    {
-        command.push_back("-nowin");
-        command.push_back("-s");
-        AppendCommandArgument(command,
-            visitpath + string("\\makemoviemain.py"));
-    }
-    else if(options.addCinemaArguments)
-    {
-        command.push_back("-nowin");
-        command.push_back("-s");
-        AppendCommandArgument(command,
-            visitpath + string("\\visitcinemamain.py"));
-    }
-    else if(options.addScriptArguments)
-    {
-        command.push_back("-s");
-        if(!options.scriptFile.empty())
-            AppendCommandArgument(command, options.scriptFile);
-    }
-
-    for(size_t i = 0; i < options.scriptArgs.size(); ++i)
-        AppendCommandArgument(command, options.scriptArgs[i]);
 
     //
     // Print the run information.
@@ -927,8 +901,8 @@ VisItLauncherMain(int argc, char *argv[])
 
     int retVal = 0;
 #ifdef VISIT_WINDOWS_APPLICATION
-    if(options.debugLaunch)
-        MessageBox(NULL, cmdLine.c_str(), options.component.c_str(), MB_OK);
+    if(debugLaunch)
+        MessageBox(NULL, cmdLine.c_str(), component.c_str(), MB_OK);
 
     // We can't use system() since that opens a cmd shell.
     // the exeName is the second arg to _spawnv, and doesn't need quotes,
@@ -941,7 +915,7 @@ VisItLauncherMain(int argc, char *argv[])
         exeArgs[i] = command[i].c_str();
     exeArgs[command.size()] = NULL;
     retVal =_spawnv( _P_WAIT, exeName, exeArgs);
-    if (options.debugLaunch && retVal == -1)
+    if (debugLaunch && retVal == -1)
     {
         errno_t err;
         _get_errno(&err);
@@ -967,7 +941,7 @@ VisItLauncherMain(int argc, char *argv[])
                 snprintf(errmsg, 30, "_spawn error: %d: UNKNOWN\n", err);
                 break;
         }
-        MessageBox(NULL, errmsg, options.component.c_str(), MB_ICONEXCLAMATION | MB_OK);
+        MessageBox(NULL, errmsg, component.c_str(), MB_ICONEXCLAMATION | MB_OK);
     }
     delete [] exeArgs;
 #else
@@ -977,7 +951,7 @@ VisItLauncherMain(int argc, char *argv[])
     retVal = system(const_cast<char*>(cmdLine.c_str()));
 #endif
 
-    options.componentArgs.clear();
+    componentArgs.clear();
     return retVal;
 }
 
@@ -1194,10 +1168,6 @@ ReadKey(const char *key, char **keyval)
  *   Kathleen Biagas, Thu Jun 8, 2021
  *   Add LIBPATH for non-dev, needed when importing VisIt into python.
  *
- *   Kathleen Biagas, Thu Nov 20, 2025 
- *   Set PYTHONHOME even when running from dev build, add 'python\lib'
- *   subdirs, too.
- *
  *****************************************************************************/
 
 string
@@ -1236,8 +1206,8 @@ GetVisItEnvironment(stringVector &env, bool addPluginVars, bool &usingdev,
      */
     if(!haveVISITHOME)
     {
-        char tmpdir[512];
-        if (GetModuleFileName(NULL, tmpdir, 512) != 0)
+        char tmpdir[MAX_PATH];
+        if (GetModuleFileName(NULL, tmpdir, MAX_PATH) != 0)
         {
             size_t pos = 0;
             size_t len = strlen(tmpdir);
@@ -1282,70 +1252,88 @@ GetVisItEnvironment(stringVector &env, bool addPluginVars, bool &usingdev,
     }
 
     /*
-     * Determine visit user path: Path to user's Documents folder,
-     * or path stored in VISITUSERHOME if already set in environment.
+     * Determine visit user path (Path to My Documents).
      */
     string userHome;
     {
         // Test for user-specified VISITUSERHOME
-        bool haveUserHomeEnv = true;
-        bool personalFailed = false;
-        bool havePersonal=false;
-        userHome = WinGetEnv("VISITUSERHOME");
-        if (userHome.empty())
+        string personalUserHome = WinGetEnv("VISITUSERHOME");
+        if (!personalUserHome.empty())
         {
-            haveUserHomeEnv = false;
-            // Check known folder
-            PWSTR szPath=nullptr;
-            if(SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents,
-                                              KF_FLAG_DONT_VERIFY,
-                                              NULL, &szPath)))
+            /* User specified path, check if writeable */
+            struct _stat fs;
+            if (_stat(personalUserHome.c_str(), &fs) == -1)
             {
-                havePersonal = true;
-                size_t origsize = wcslen(szPath) + 1;
-                size_t convertedChars = 0;
-                const size_t newsize = origsize * 2;
-                char* nstring = new char[newsize];
-                wcstombs_s(&convertedChars, nstring, newsize, szPath, _TRUNCATE);
-                userHome = nstring;
-                delete []nstring;
+                char tmp[1024];
+                snprintf(tmp, 1024, "VISITUSERHOME is set in your environment"
+                            " but the specified path does not exist.\n"
+                            "(%s)\n"
+                            "Please specify a valid path for VISITUSERHOME"
+                            " before running VisIt again.\n",
+                            personalUserHome.c_str());
+#ifdef VISIT_WINDOWS_APPLICATION
+                MessageBox(NULL, tmp, "", MB_ICONEXCLAMATION | MB_OK);
+#else
+                fprintf(stderr, tmp);
+#endif
+                exit(0);
             }
-            else
+            if (! (fs.st_mode & _S_IFDIR))
             {
-                personalFailed=true;
-                va_list *va = 0;
-                FormatMessage(FORMAT_MESSAGE_FROM_SYSTEM, 0, GetLastError(), 0,
-                  lastError, 512, va);
-
-                // try using visitpath
-                userHome = visitpath;
+                char tmp[1024];
+                snprintf(tmp,1024, "VISITUSERHOME is set in your environment"
+                            " but the specified value is not a folder:\n"
+                            "(%s)\n"
+                            "Please specify a valid folder path for "
+                            "VISITUSERHOME before running VisIt again.\n",
+                            personalUserHome.c_str());
+#ifdef VISIT_WINDOWS_APPLICATION
+                MessageBox(NULL, tmp, "", MB_ICONEXCLAMATION | MB_OK);
+#else
+                fprintf(stderr, tmp);
+#endif
+                exit(0);
             }
-            CoTaskMemFree(szPath);
-        }
-
-        if(VerifyValidUserPath(userHome, haveUserHomeEnv, personalFailed))
-        {
-            char expvisituserpath[512];
-            ExpandEnvironmentStrings(userHome.c_str(), expvisituserpath, 512);
-            if(havePersonal)
+            userHome = personalUserHome;
+            sprintf(tmpdir, "%s\\My images", personalUserHome.c_str());
+            if (_stat(tmpdir, &fs) == -1)
             {
-                snprintf(expvisituserpath, 512, "%s\\VisIt", expvisituserpath);
-                if(!fs::is_directory(expvisituserpath))
-                {
-                    fs::create_directory(expvisituserpath);
-                }
+                _mkdir(tmpdir);
             }
-            snprintf(tmpdir, 512, "%s\\Images", expvisituserpath);
-            if(!fs::is_directory(tmpdir))
-            {
-                fs::create_directory(tmpdir);
-            }
-            sprintf(tmp, "VISITUSERHOME=%s", expvisituserpath);
-            env.push_back(tmp);
         }
         else
         {
-            exit(0);
+            char visituserpath[MAX_PATH], expvisituserpath[MAX_PATH];
+            bool haveVISITUSERHOME=0;
+            TCHAR szPath[MAX_PATH];
+            struct _stat fs;
+            if(SUCCEEDED(SHGetFolderPath(NULL, CSIDL_PERSONAL, NULL,
+                                     SHGFP_TYPE_CURRENT, szPath)))
+            {
+                snprintf(visituserpath, 512, "%s\\VisIt", szPath);
+                haveVISITUSERHOME = true;
+            }
+
+            if (haveVISITUSERHOME)
+            {
+                ExpandEnvironmentStrings(visituserpath,expvisituserpath,512);
+                if (_stat(expvisituserpath, &fs) == -1)
+                {
+                    _mkdir(expvisituserpath);
+                }
+            }
+            else
+            {
+                strcpy(expvisituserpath, visitpath);
+            }
+            sprintf(tmpdir, "%s\\My images", expvisituserpath);
+            if (_stat(tmpdir, &fs) == -1)
+            {
+                _mkdir(tmpdir);
+            }
+            userHome = expvisituserpath;
+            sprintf(tmp, "VISITUSERHOME=%s", expvisituserpath);
+            env.push_back(tmp);
         }
     }
 
@@ -1387,16 +1375,42 @@ GetVisItEnvironment(stringVector &env, bool addPluginVars, bool &usingdev,
     }
 
     /*
+     * Set the ultrawrapper dir.
+     */
+    if (!usingdev)
+    {
+        sprintf(tmp, "VISITULTRAHOME=%s\\ultrawrapper", visitpath);
+        env.push_back(tmp);
+    }
+    else
+    {
+        sprintf(tmp, "VISITULTRAHOME=%s\\..\\ultrawrapper", visitpath);
+        env.push_back(tmp);
+    }
+
+    /*
      * Set PYTHONPATH, PYTHONHOME, LIBPATH (non-dev only)
      */
     if (!usingdev)
     {
-        sprintf(tmp, "PYTHONPATH=%s\\lib;%s\\lib\\python\\lib", visitpath, visitpath);
+        sprintf(tmp, "PYTHONPATH=%s\\lib", visitpath);
+        if (!PathFileExists(tmp))
+        {
+            sprintf(tmp, "PYTHONPATH=%s\\..\\", visitpath);
+        }
         env.push_back(tmp);
-        sprintf(tmp, "PYTHONHOME=%s\\lib;%s\\lib\\python\\lib", visitpath, visitpath);
+        sprintf(tmp, "PYTHONHOME=%s\\lib\\python",visitpath);
+        if (!PathFileExists(tmp))
+        {
+            sprintf(tmp, "PYTHONHOME=%s\\..\\python", visitpath);
+        }
         env.push_back(tmp);
         sprintf(tmp, "LIBPATH=%s\\lib", visitpath);
-        env.push_back(tmp);
+        if (!PathFileExists(tmp))
+        {
+            sprintf(tmp, "LIBPATH=%s\\..\\", visitpath);
+        }
+       env.push_back(tmp);
     }
     else
     {
@@ -1407,17 +1421,12 @@ GetVisItEnvironment(stringVector &env, bool addPluginVars, bool &usingdev,
         if (config.length() > 0)
         {
             sprintf(tmp, "PYTHONPATH=%s\\lib\\%s;%s\\lib\\%s\\Python\\Lib", svp.c_str(), config.c_str(), svp.c_str(), config.c_str());
-            env.push_back(tmp);
-            sprintf(tmp, "PYTHONHOME=%s\\lib\\%s;%s\\lib\\%s\\Python\\Lib", svp.c_str(), config.c_str(), svp.c_str(), config.c_str());
-            env.push_back(tmp);
         }
         else
         {
-            sprintf(tmp, "PYTHONPATH=%s\\lib;%s\\lib\\python\\Lib", svp.c_str(), svp.c_str());
-            env.push_back(tmp);
-            sprintf(tmp, "PYTHONHOME=%s\\lib;%s\\lib\\python\\Lib", svp.c_str(), svp.c_str());
-            env.push_back(tmp);
+            sprintf(tmp, "PYTHONPATH=%s\\lib;%s\\lib\\Python\\Lib", svp.c_str(), svp.c_str());
         }
+        env.push_back(tmp);
     }
 
     /*
@@ -1458,7 +1467,7 @@ GetVisItEnvironment(stringVector &env, bool addPluginVars, bool &usingdev,
                 else
                 {
                     haveSSH = false;
-                    errmsg.append("SSH registry key does not point to an executable.\n");
+                    errmsg += "SSH registry key does not point to an executable.\n";
                 }
             }
             free(ssh);
@@ -1466,14 +1475,14 @@ GetVisItEnvironment(stringVector &env, bool addPluginVars, bool &usingdev,
         if (needVISITSSH && !haveSSH)
         {
             string qpath(visitpath);
-            qpath.append("\\qtssh.exe");
+            qpath+=string("\\qtssh.exe");
             sprintf(tmp, "VISITSSH=%s", qpath.c_str());
             env.push_back(tmp);
             sprintf(tmp, "VISITSSHARGS=-no-antispoof");
             env.push_back(tmp);
             if (!errmsg.empty())
             {
-                errmsg.append("Using VisIt's qtssh.");
+                errmsg += "Using VisIt's qtssh.";
 #ifdef VISIT_WINDOWS_APPLICATION
                 MessageBox(NULL,
                            (LPCSTR)errmsg.c_str(),
@@ -1624,9 +1633,9 @@ WinGetEnv(const char * name)
 string
 GetUsageTextDir()
 {
-    char modFName[512];
+    char modFName[MAX_PATH];
     string usageDir;
-    if (GetModuleFileName(NULL, modFName, 512) != 0)
+    if (GetModuleFileName(NULL, modFName, MAX_PATH) != 0)
     {
         string tpath(modFName);
         size_t pos = tpath.find_last_of('\\');
@@ -1767,77 +1776,5 @@ bool CreateNewConsole(int16_t minLength)
     }
 
     return result;
-}
-
-// Function to  determine if given path exists, is directory, and can
-// have file written to it.
-bool VerifyValidUserPath(std::string userPath,
-                         bool haveUserHomeEnv,
-                         bool personalFailed)
-{
-    bool isValid = true;
-
-    string errMsg;
-    if(haveUserHomeEnv)
-    {
-        errMsg.append("VisIt attempted to use ");
-        errMsg.append(userPath);
-        errMsg.append(" from your VISITUSERHOME environment variable.\n");
-    }
-    else if(personalFailed)
-    {
-        errMsg.append("VisIt tried to get the location of your personal Documents folder (");
-        errMsg.append(") to set as VISITUSERHOME, but received this error:");
-        errMsg.append(lastError);
-        errMsg.append("\nVisIt will try using its install location (");
-        errMsg.append(userPath);
-        errMsg.append(") instead.\n");
-    }
-    else
-    {
-        errMsg.append("VisIt attempted to use the location of your personal Documents folder (");
-        errMsg.append(userPath);
-        errMsg.append(") to set VISITUSERHOME.\n");
-    }
-
-    // Check if path exists and is writable
-
-    if(userPath.empty() || !fs::exists(userPath))
-    {
-        errMsg.append("The path does not exist.\n");
-        isValid = false;
-    }
-    else if(!fs::is_directory(userPath))
-    {
-        errMsg.append("The path is not a directory.\n");
-        isValid = false;
-    }
-    else
-    {
-        std::string testFile(userPath + "\\temp.txt");
-
-        std::ofstream tmp(testFile.c_str());
-        tmp << "writable" << std::endl;
-        tmp.close();
-        if(tmp.fail() || tmp.bad())
-        {
-            isValid = false;
-            errMsg.append("Cannot write to a file in the directory.\n");
-        }
-        fs::remove(testFile);
-    }
-
-    if(!isValid)
-    {
-        errMsg.append("Please specify a valid writable path for VISITUSERHOME environment variable before running VisIt again.\n");
-        errMsg.append( "\nSee https://visit-sphinx-github-user-manual.readthedocs.io/en/develop/using_visit/Preferences/File_Locations.html#the-platform-and-the-user-s-home-directory\n");
-#ifdef VISIT_WINDOWS_APPLICATION
-        MessageBox(NULL, (LPCSTR)errMsg.c_str(), "", MB_ICONEXCLAMATION | MB_OK);
-#else
-        cerr << errMsg << endl;
-#endif
-    }
-    errMsg.clear();
-    return isValid;
 }
 
