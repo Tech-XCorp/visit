@@ -252,15 +252,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/CMake/VisItFunctions.cmake)
 #-----------------------------------------------------------------------------
 macro(include_visit_config_site)
     if(VISIT_CONFIG_SITE)
-        string(TOUPPER ${VISIT_CONFIG_SITE} VISIT_CONFIG_SITE_UPPER)
-        if(VISIT_CONFIG_SITE_UPPER STREQUAL "OFF" OR
-           VISIT_CONFIG_SITE_UPPER STREQUAL "NO" OR
-           VISIT_CONFIG_SITE_UPPER STREQUAL "NONE")
-            set(VISIT_CONFIG_SITE_NONE TRUE)
-        else()
-            set(VISIT_CONFIG_SITE_NONE FALSE)
-            set(VISIT_CONFIG_SITE_FILE ${VISIT_CONFIG_SITE})
-        endif()
+      set(VISIT_CONFIG_SITE_FILE ${VISIT_CONFIG_SITE})
     else()
         set(VISIT_CONFIG_SITE_FILE "${CMAKE_CURRENT_SOURCE_DIR}/config-site/${HOSTNAME}.cmake")
         if(WIN32)
@@ -269,16 +261,13 @@ macro(include_visit_config_site)
             endif()
         endif()
     endif()
-    if(NOT VISIT_CONFIG_SITE_NONE)
-        if(EXISTS ${VISIT_CONFIG_SITE_FILE})
-            message(STATUS "Including config-site file '${VISIT_CONFIG_SITE_FILE}'")
-            include(${VISIT_CONFIG_SITE_FILE})
-        else()
-            unset(VISIT_CONFIG_SITE CACHE)
-            message(FATAL_ERROR "The config-site file, ${VISIT_CONFIG_SITE_FILE}, does not exist. Pass -DVISIT_CONFIG_SITE=NONE if no config-site file is needed.")
-        endif()
+    if(EXISTS ${VISIT_CONFIG_SITE_FILE})
+        message(STATUS "Including config-site file '${VISIT_CONFIG_SITE_FILE}'")
+        include(${VISIT_CONFIG_SITE_FILE})
+    else()
+        message(STATUS "The config-site file (${VISIT_CONFIG_SITE_FILE}) does not exist")
     endif()
-    unset(VISIT_CONFIG_SITE_FILE CACHE)
+    unset(VISIT_CONFIG_SITE_FILE)
 endmacro()
 
 if(NOT WIN32)
@@ -314,7 +303,6 @@ if(WIN32)
     include_visit_config_site()
 endif()
 
-include(${VISIT_SOURCE_DIR}/CMake/VisItOptions.cmake)
 include(${VISIT_SOURCE_DIR}/CMake/CheckMinimumCompilerVersion.cmake)
 include(${VISIT_SOURCE_DIR}/CMake/SystemChecks.cmake)
 include(${VISIT_SOURCE_DIR}/CMake/SetUpPlatformDefs.cmake)
@@ -353,12 +341,13 @@ set(CXX_TEST_PATH ${CMAKE_RUNTIME_OUTPUT_DIRECTORY})
 #-----------------------------------------------------------------------------
 # configure options
 #-----------------------------------------------------------------------------
+include(${VISIT_SOURCE_DIR}/CMake/VisItOptions.cmake)
 
 # Set up placeholders for package vars: XXX_DIR
-foreach(pkg ADIOS ADIOS2 ADVIO ANARI BLOSC2 BOXLIB CFITSIO CGNS
+foreach(pkg ADIOS ADIOS2 ADVIO BLOSC2 BOXLIB CFITSIO CGNS
             CONDUIT EMBREE FMS GDAL HDF5 H5PART ICET
             ISPC JPEG LLVM MDSPLUS MFEM MILI MOAB NEKTAR++ NETCDF
-            OPENGL OPENEXR OSPRAY PIDX PYTHON QT QWT SILO SZIP TBB
+            OPENGL OPENEXR OSPRAY PIDX PYSIDE PYTHON QT QWT SILO SZIP TBB
             TIFF UINTAH VTK VTKM XDMF ZLIB)
     VISIT_3RDPARTY_DIR(${pkg})
 endforeach()
@@ -539,33 +528,6 @@ include(${VISIT_SOURCE_DIR}/CMake/VisItMacros.cmake)
 
 include(${VISIT_SOURCE_DIR}/CMake/SetUpThirdParty.cmake)
 
-if(VISIT_XCB_DIR)
-    message(STATUS "Installing xcb")
-    file(GLOB xcb_libs "${VISIT_XCB_DIR}/lib/libxcb*.so*")
-    execute_process(COMMAND ${CMAKE_COMMAND} -E copy
-	            ${xcb_libs}
-		    ${VISIT_BINARY_DIR}/lib)
-    install(FILES ${xcb_libs}
-            DESTINATION ${VISIT_INSTALLED_VERSION_LIB}
-            PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE
-                        GROUP_READ GROUP_WRITE GROUP_EXECUTE
-                        WORLD_READ             WORLD_EXECUTE)
-
-endif()
-
-if(VISIT_XKBCOMMON_DIR)
-    message(STATUS "Installing xkbcommon")
-    file(GLOB xkbcommon_libs "${VISIT_XKBCOMMON_DIR}/lib/libxkb*.so*")
-    execute_process(COMMAND ${CMAKE_COMMAND} -E copy
-	            ${xkbcommon_libs}
-		    ${VISIT_BINARY_DIR}/lib)
-    install(FILES ${xkbcommon_libs}
-            DESTINATION ${VISIT_INSTALLED_VERSION_LIB}
-            PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE
-                        GROUP_READ GROUP_WRITE GROUP_EXECUTE
-                        WORLD_READ             WORLD_EXECUTE)
-endif()
-
 # Enable thread build of VisIt
 if(VISIT_THREAD)
     add_definitions(-DVISIT_ATOMIC_USE_GCC_ATOMIC)
@@ -633,7 +595,7 @@ endif()
 
 # dl and large file support.
 if(CMAKE_HOST_UNIX)
-    set(DL_LIB dl)
+    set(DL_LIB dl m)
     add_definitions(-D_LARGEFILE64_SOURCE)
 endif()
 
@@ -727,22 +689,19 @@ else()
     endif()
 endif()
 
-# Set the rendering size limit to 32768 so that we are not unnecessarily
+# Set the rendering size limit to 16384 so that we are not unnecessarily
 # constraining the user. There is no way to set this properly since this
 # is used in the viewer and the limit really comes from the engine, which
 # may have a different size if running client/server. This setting should
 # be removed and a runtime check should be added to the engine.
-message(STATUS "Setting VISIT_RENDERING_SIZE_LIMIT to 32768")
-set(VISIT_RENDERING_SIZE_LIMIT 32768 CACHE INTERNAL "rendering size limit")
+message(STATUS "Setting VISIT_RENDERING_SIZE_LIMIT to 16384")
+set(VISIT_RENDERING_SIZE_LIMIT 16384 CACHE INTERNAL "rendering size limit")
 
 configure_file(${VISIT_SOURCE_DIR}/include/visit-cmake.h.in
                ${VISIT_BINARY_DIR}/include/visit-config.h @ONLY IMMEDIATE)
 
 configure_file(${VISIT_SOURCE_DIR}/include/visit-python-cmake.h.in
                ${VISIT_BINARY_DIR}/include/visit-python-config.h @ONLY IMMEDIATE)
-
-configure_file(${VISIT_SOURCE_DIR}/include/visit-version.h.in
-               ${VISIT_BINARY_DIR}/include/visit-version.h @ONLY IMMEDIATE)
 
 #-----------------------------------------------------------------------------
 # Create common/misc/ConfigureInfo.C
@@ -780,9 +739,9 @@ endif()
 # quotes to unite the strings or CMake will create a list.
 #-----------------------------------------------------------------------------
 set(CMAKE_VERBOSE_MAKEFILE ${VISIT_VERBOSE_MAKEFILE})
-set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${VISIT_C_FLAGS}" CACHE STRING "" FORCE)
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${VISIT_CXX_FLAGS}" CACHE STRING "" FORCE)
-set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} ${VISIT_EXE_LINKER_FLAGS}" CACHE STRING "" FORCE)
+set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${VISIT_C_FLAGS}")
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${VISIT_CXX_FLAGS}")
+set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} ${VISIT_EXE_LINKER_FLAGS}")
 
 #-----------------------------------------------------------------------------
 # Top-level subdirectories
@@ -806,17 +765,15 @@ if(NOT VISIT_DBIO_ONLY)
     endif()
 endif()
 
-# Configure python CLI extensions
-if(VISIT_PYTHON_SCRIPTING AND PYTHONLIBS_FOUND)
-    if(NOT VISIT_STATIC)
-        add_subdirectory(visitpy)
-    endif()
-endif()
-
 if(NOT VISIT_SERVER_COMPONENTS_ONLY AND NOT VISIT_ENGINE_ONLY AND NOT VISIT_DBIO_ONLY)
     add_subdirectory(vtkqt)
     add_subdirectory(winutil)
     add_subdirectory(gui)
+    if(VISIT_PYTHON_SCRIPTING AND PYTHONLIBS_FOUND)
+        if(NOT VISIT_STATIC)
+            add_subdirectory(visitpy)
+        endif()
+    endif()
     # always add java subdir, so code gen targets can be active even
     # if java is not enabled
     add_subdirectory(java)
@@ -896,7 +853,6 @@ configure_file(${VISIT_SOURCE_DIR}/tools/dev/scripts/Info.plist.in
 if(NOT WIN32)
     if (APPLE AND VISIT_CREATE_APPBUNDLE_PACKAGE)
         set(CPACK_GENERATOR "Bundle")
-        set(CPACK_DMG_FORMAT "ULMO")
 
         set(CPACK_PACKAGE_FILE_NAME "VisIt-${VISIT_VERSION}")
         set(CPACK_BUNDLE_NAME "VisIt")
@@ -908,8 +864,8 @@ if(NOT WIN32)
         set(CPACK_GENERATOR "TGZ")
 
         set(CPACK_PACKAGE_NAME "visit")
-        set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Scalable data visualization, analysis and movie-making from laptop to LCF")
-        set(CPACK_PACKAGE_VENDOR "LLNS")
+        set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "VisIt ${VISIT_VERSION} is a parallel visualization and data analysis tool")
+	set(CPACK_PACKAGE_VENDOR "LLNS")
         set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/resources/help/en_US/copyright.html")
 
         # We should probably parse ${VISIT_VERSION} into its component parts instead.
@@ -955,40 +911,6 @@ endif()
 if(VISIT_INSTALL_THIRD_PARTY)
     include(${VISIT_SOURCE_DIR}/CMake/PluginVsInstallHelpers.cmake)
 endif()
-
-#-------------------------------------------------------------------------
-# Create a visit-dist target, and checksums for the resultant file.
-#
-# Caution:
-# This only tars up src as-is, so use at own discretion if there
-# are modifications or temporary files in your checkout
-
-set(dist_name visit${UL_VERSION})
-
-# cannot use "${CMAKE_COMMAND} -E tar hzcf" because cmake doesn't
-# support the use of the '-h' option, which resolve symlinks
-
-add_custom_target(visit-dist
-  # retrieve current GIT version
-  COMMAND cd ${VISIT_SOURCE_DIR} && git log -1 --format=%h > GIT_VERSION && cd ${CMAKE_CURRENT_BINARY_DIR}
-  # create the dir to tar up
-  COMMAND  ${CMAKE_COMMAND} -E make_directory ${dist_name}
-  # Add symlink to src
-  COMMAND  ${CMAKE_COMMAND} -E create_symlink ${VISIT_SOURCE_DIR} ${dist_name}/src
-  COMMAND  ${CMAKE_COMMAND} -E make_directory ${dist_name}/scripts
-  COMMAND  ${CMAKE_COMMAND} -E create_symlink ${VISIT_SOURCE_DIR}/../scripts/run-build-visit  ${dist_name}/scripts/run-build-visit
-  COMMAND  ${CMAKE_COMMAND} -E create_symlink ${VISIT_SOURCE_DIR}/../scripts/visit-build ${dist_name}/scripts/visit-build
-  COMMAND  ${CMAKE_COMMAND} -E create_symlink ${VISIT_SOURCE_DIR}/../scripts/visit-dist ${dist_name}/scripts/visit-dist
-  COMMAND  ${CMAKE_COMMAND} -E create_symlink ${VISIT_SOURCE_DIR}/../scripts/visit-install  ${dist_name}/scripts/visit-install
-  COMMAND  ${CMAKE_COMMAND} -E create_symlink ${VISIT_SOURCE_DIR}/../scripts/visit-install-run  ${dist_name}/scripts/visit-install-run
-  # Tar it up, resolving symlinks
-  COMMAND tar hzcf ${dist_name}.src.tar.gz ${dist_name}
-  # get the checksums
-  COMMAND ${CMAKE_COMMAND} -E sha256sum ${dist_name}.src.tar.gz > visit-dist-sha256sum.txt
-  # clean up
-  COMMAND ${CMAKE_COMMAND} -E rm ${VISIT_SOURCE_DIR}/GIT_VERSION
-  COMMAND ${CMAKE_COMMAND} -E rm -rf ${dist_name}
-  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DR})
 
 #-------------------------------------------------------------------------
 #
